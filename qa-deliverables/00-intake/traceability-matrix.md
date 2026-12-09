@@ -1,0 +1,15 @@
+# Trazabilidad de la estrategia de Reserva360
+
+Los identificadores corresponden al enunciado de Semana 8. La [estrategia](../../ESTRATEGIA_DE_PRUEBAS.md) define los oráculos; el [registro de gates locales](../evidence/local-gates.json) distingue resultados observados de evidencia remota pendiente.
+
+| Requisito y aceptación | Riesgo / casos | Responsable y dependencia | Artefacto y evidencia esperados | Estado |
+|---|---|---|---|---|
+| §5.1 Estrategia: arquitectura y alcance, ≥5 riesgos, niveles y herramientas justificados, ambientes, datos, criterios y gates | R1–R6; todos los niveles | `qa-test-strategy`; enunciado e [inventario de servicios](assignment-analysis.md) | Documento raíz revisado y esta matriz | Revisado documentalmente |
+| §5.2 Integración: éxito, no disponible, inexistente, datos inválidos y caída de Inventory; concurrencia adicional solicitada | R1, R2, R4, R6; I1–I6 | `qa-integration-testing`; dos API y datos aislados | [Seis casos, operaciones y observaciones](../02-integration/integration-test-plan.md); [caída y recuperación](../07-resilience/resilience-test-matrix.md) | PASS local, 6/6 |
+| §5.3 Contrato: disponibilidad `200`, no encontrado `404`, conflicto `409`, reserva `200`, estructura de error del proveedor | R3; C1–C5 | `qa-contract-testing`; consumidor Booking y estados de Inventory | [Pact generado](../evidence/Booking-Inventory.json) y [verificación positiva y negativa](../03-contract/verification.md) | PASS local, 5/5 en ambas partes; contrato incompatible rechazado |
+| §5.4 UI: listado inicial, exclusión de ocupadas, confirmación, validación y actualización tras reservar | R1, R4; U1–U5 | `qa-ui-e2e-playwright`; tres servicios y Chromium | [Observaciones por recorrido](../04-ui-e2e/recorridos.md); JSON, HTML y trazas de Chromium | PASS local, 5/5 sin omisiones ni reintentos |
+| §5.5 Rendimiento: cuatro perfiles k6, consultas y reservas, métricas y análisis | R5; P1–P4 | `qa-performance-k6`; instancia y semilla de laboratorio | [Perfiles y resultados medidos](../05-performance/resultados.md), p95 por operación/fase, métricas originales y recomendaciones. Gates: P1 y P2; P3/P4 diagnósticos | PASS local, 4/4 completos |
+| §5.6 CI/CD: PR a `main` e integración en `main`, instalación reproducible, validación, suites y reportes | R1–R6; I, C, U y Smoke (P1) en ambos eventos; Load (P2) también bloquea en `main` | `qa-cicd-pipeline`; suites ejecutables y repositorio GitHub | [Workflow](../../.github/workflows/qa.yml), [validación y reproducción de runs verde/rojo](../06-cicd/README.md) | Implementado y validado localmente; GitHub Actions NOT RUN |
+| §6–§7 Entrega y trazabilidad | Pérdida de evidencia; todos los casos | `qa-project-orchestrator`; resultados de las etapas anteriores | [README](../../README.md), estrategia, suites e [informe de entrega](../FINAL-REPORT.md). Cada resultado identifica caso y evidencia | Entrega local; publicación, runs remotos y exposición académica no realizados |
+
+`NOT RUN` significa que no se ejecutó en el entorno indicado; no equivale a `PASS`. La recuperación después de la caída se cubre en I5, sin contarla dos veces.

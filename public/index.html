@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reserva360 | Gestión de reservas</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header><div class="wrap"><div class="brand">Reserva<span>360</span></div><p>Plataforma de reservas hoteleras</p></div></header>
+  <main class="wrap">
+    <section class="intro">
+      <div><p class="eyebrow">RESERVAS SIMPLES, EXPERIENCIAS MEJORES</p><h1>Habitaciones disponibles</h1><p>Consulta disponibilidad y confirma tu próxima estadía.</p></div>
+      <div class="status" id="system-status">Comprobando servicios…</div>
+    </section>
+    <section id="room-list" class="rooms" aria-live="polite"></section>
+    <section class="panel" id="booking-panel">
+      <h2>Crear una reserva</h2>
+      <form id="booking-form">
+        <label>Nombre del huésped<input id="customerName" name="customerName" required minlength="2" placeholder="Ej. Ana Pérez"></label>
+        <label>Habitación<select id="roomId" name="roomId" required><option value="">Selecciona una habitación</option></select></label>
+        <label>Noches<input id="nights" name="nights" type="number" min="1" max="30" value="2" required></label>
+        <button type="submit">Confirmar reserva</button>
+      </form>
+      <p id="message" role="status"></p>
+    </section>
+    <section class="panel">
+      <h2>Reservas registradas</h2><div id="booking-list">Todavía no hay reservas.</div>
+    </section>
+  </main>
+  <footer><div class="wrap">Reserva360 · Aplicación académica para pruebas de calidad de software</div></footer>
+  <script src="/app.js"></script>
+</body></html>

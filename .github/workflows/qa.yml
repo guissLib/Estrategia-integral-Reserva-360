@@ -1,0 +1,195 @@
+name: Reserva360 QA
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Diagnóstico manual (contract-incompatible espera un gate rojo)
+        required: true
+        type: choice
+        options: [stress, spike, contract-incompatible]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  qa:
+    name: QA / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: >-
+          ${{ fromJSON(
+            github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.profile) ||
+            github.event_name == 'push' && '["validate","integration","contract","ui","smoke","load"]' ||
+            '["validate","integration","contract","ui","smoke"]'
+          ) }}
+    env:
+      SUITE: ${{ matrix.suite }}
+      K6_VERSION: '2.4.0'
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Separar evidencia previa de este intento
+        if: always()
+        run: |
+          set -euo pipefail
+          # En esta VM no se deben publicar informes que venían en el checkout.
+          if [[ -e reports ]]; then mv -- reports "$RUNNER_TEMP/reports-del-checkout"; fi
+          mkdir -p reports/ci
+          {
+            printf 'suite=%s\nsha=%s\nevento=%s\nrun=%s\nintento=%s\n' \
+              "$SUITE" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            uname -srm
+            nproc
+            free -h
+          } > reports/ci/contexto.txt
+
+      - name: Configurar Node 24
+        id: node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias del lockfile
+        id: install
+        run: |
+          set -euo pipefail
+          node --version | tee reports/ci/node.log
+          npm --version | tee reports/ci/npm.log
+          npm ci 2>&1 | tee reports/ci/npm-ci.log
+
+      - name: Instalar Chromium y bibliotecas de Ubuntu
+        id: browser
+        if: matrix.suite == 'ui'
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright install --with-deps chromium 2>&1 | tee reports/ci/chromium.log
+
+      - name: Instalar Grafana k6
+        id: k6
+        if: contains(fromJSON('["smoke","load","stress","spike"]'), matrix.suite)
+        uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1
+        with:
+          k6-version: ${{ env.K6_VERSION }}
+
+      - name: Verificar binario k6 instalado
+        id: k6check
+        if: steps.k6.outcome == 'success'
+        run: |
+          set -euo pipefail
+          k6 version 2>&1 | tee reports/ci/k6-version.log
+          awk -v expected="v$K6_VERSION" '$1=="k6" && $2==expected { found=1 } END { exit !found }' reports/ci/k6-version.log
+
+      - name: Ejecutar suite y propagar su código de salida
+        id: suite
+        run: |
+          set -euo pipefail
+          case "$SUITE" in
+            validate)                 cmd=(npm run validate) ;;
+            integration|contract|ui)  cmd=(npm run "test:$SUITE") ;;
+            smoke|load|stress|spike)  cmd=(npm run perf -- "$SUITE") ;;
+            contract-incompatible)
+              # Solo dispatch: verificar el pacto real antes de evaluar una copia incompatible.
+              npm run test:contract 2>&1 | tee reports/ci/contrato-base.log
+              cmd=(node tests/contract/demo-incompatible.cjs)
+              ;;
+            *) printf 'Suite desconocida: %s\n' "$SUITE" >&2; exit 64 ;;
+          esac
+          "${cmd[@]}" 2>&1 | tee reports/ci/suite.log
+
+      - name: Registrar pasos fallidos u omitidos
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          NODE: ${{ steps.node.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          BROWSER: ${{ steps.browser.outcome }}
+          K6: ${{ steps.k6.outcome }}
+          K6CHECK: ${{ steps.k6check.outcome }}
+          SUITE_OUTCOME: ${{ steps.suite.outcome }}
+        run: |
+          mkdir -p reports/ci
+          printf 'checkout=%s\nnode=%s\nnpm_ci=%s\nchromium=%s\nk6=%s\nversion_k6=%s\nsuite=%s\n' \
+            "$CHECKOUT" "$NODE" "$INSTALL" "$BROWSER" "$K6" "$K6CHECK" "$SUITE_OUTCOME" > reports/ci/pasos.txt
+
+      - name: Conservar reportes de esta VM, incluso ante fallo
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: qa-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  gate:
+    name: Gate de regresión
+    if: always() && github.event_name != 'workflow_dispatch'
+    needs: qa
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Exigir éxito de todas las suites aplicables al evento
+        env:
+          RESULTADO: ${{ needs.qa.result }}
+        run: |
+          printf 'Resultado de la matriz obligatoria: %s\n' "$RESULTADO"
+          test "$RESULTADO" = success
+
+  logs:
+    name: Recuperar logs nativos de fallos
+    if: failure()
+    needs: qa
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    timeout-minutes: 5
+    steps:
+      # Las acciones `uses:` escriben en el log del runner, no en un pipe del shell.
+      # No se ejecuta código de la PR con el token ni se reimprime la salida remota.
+      - name: Descargar stdout/stderr del runner por job fallido
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports/ci
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("QA / ")) | select(.conclusion == "failure" or .conclusion == "timed_out") | [.id, (.name | sub("^QA / "; ""))] | @tsv' \
+            > reports/ci/jobs.tsv
+          test -s reports/ci/jobs.tsv
+          failed=0
+          while IFS=$'\t' read -r job_id suite; do
+            [[ "$job_id" =~ ^[0-9]+$ && "$suite" =~ ^(validate|integration|contract|ui|smoke|load|stress|spike|contract-incompatible)$ ]]
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" > "reports/ci/$suite.log"; then
+              printf '%s: log nativo no disponible\n' "$suite" >> reports/ci/descarga.txt
+              failed=1
+            fi
+          done < reports/ci/jobs.tsv
+          exit "$failed"
+
+      - name: Adjuntar diagnóstico nativo disponible
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: qa-logs-nativos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/ci/
+          if-no-files-found: warn
+          retention-days: 14
