@@ -1,6 +1,6 @@
 # Reserva360 – Proyecto final de QA
 
-Aplicación académica de reservas con dos servicios REST. La [estrategia](ESTRATEGIA_DE_PRUEBAS.md) define los riesgos y los 20 casos; la [matriz de trazabilidad](qa-deliverables/00-intake/traceability-matrix.md) los vincula con pruebas y evidencias.
+Aplicación académica de reservas con dos servicios REST. La [estrategia](ESTRATEGIA_DE_PRUEBAS.md) define los 20 casos de la entrega inicial y la prueba adicional de Endurance; la [matriz de trazabilidad](qa-deliverables/00-intake/traceability-matrix.md) los vincula con pruebas y evidencias.
 
 ## Arquitectura
 - Frontend + Gateway: `http://localhost:3000`
@@ -86,13 +86,14 @@ npm run perf -- smoke
 npm run perf -- load
 npm run perf -- stress
 npm run perf -- spike
+npm run perf -- endurance
 ```
 
-Cada perfil crea su propia instancia con 10 000 habitaciones sintéticas libres. Smoke y Load son controles de aceptación; Stress y Spike describen la degradación y recuperación en el equipo medido. No usar estos resultados para estimar la capacidad de producción.
+Los archivos de [Smoke](performance/casos/smoke.js), [Load](performance/casos/load.js) y [Endurance](performance/casos/endurance.js) muestran la carga y los umbrales de cada prueba. Todos usan una instancia propia con 10 000 habitaciones sintéticas. Endurance mantiene 4 usuarios durante 15 minutos y comprueba también el p95 de los últimos 5. Stress y Spike siguen disponibles como diagnósticos.
 
 ## Evidencias y pipeline
 
 - `reports/validation/`, `reports/integration/`, `reports/contract/`, `reports/ui/` y `reports/performance/`: resultados locales regenerables. Los comandos de pruebas devuelven un código distinto de cero ante un fallo o la omisión de un caso obligatorio.
 - [Evidencia portable de esta entrega](qa-deliverables/evidence/README.md): resultados originales para consultar sin volver a ejecutar las pruebas.
-- [Workflow de GitHub Actions](.github/workflows/qa.yml): revisión en PR a `main` y en cada integración en `main`. Smoke es obligatorio en ambos; Load también lo es en `main`. Stress y Spike se solicitan manualmente. El workflow no despliega la aplicación.
+- [Workflow de GitHub Actions](.github/workflows/qa.yml): revisión en PR a `main` y en cada integración en `main`. Smoke es obligatorio en ambos; Load también lo es en `main`. Endurance, Stress y Spike se solicitan manualmente. El workflow no despliega la aplicación.
 - [Informe de la implementación](qa-deliverables/FINAL-REPORT.md): resultados observados, evidencia local y limitaciones. Para obtener una ejecución remota es necesario que el proyecto esté en GitHub con Actions habilitado.

@@ -6,7 +6,7 @@ El [workflow](../../.github/workflows/qa.yml) convierte los criterios de la [est
 
 - **PR con destino `main`:** deben pasar validación, integración, contrato, UI y Smoke.
 - **Push a `main` (incluye merge):** deben pasar los cinco anteriores **y Load**. El resultado señala un cambio no apto; no revierte un push ya realizado.
-- **Run workflow (manual):** ejecuta únicamente `stress`, `spike` o `contract-incompatible`. Los diagnósticos no sustituyen los checks del PR ni bloquean otros eventos.
+- **Run workflow (manual):** elige `endurance`, `stress`, `spike` o `contract-incompatible`. Endurance verifica los umbrales durante 15 minutos. Los diagnósticos no sustituyen los checks del PR ni bloquean otros eventos.
 
 ```mermaid
 flowchart TD
@@ -15,7 +15,7 @@ flowchart TD
   PUSH --> L[Load]
   R --> G[Gate de regresión: todos los jobs exigidos en verde]
   L --> G
-  M[Manual] --> D[Stress, Spike o contrato incompatible]
+  M[Manual] --> D[Endurance, Stress, Spike o contrato incompatible]
   R & L & D --> A[Artefacto independiente por VM, también ante fallo]
 ```
 

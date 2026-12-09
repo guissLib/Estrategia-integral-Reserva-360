@@ -9,7 +9,7 @@
     "start:gateway": "node src/gateway.js",
     "start:inventory": "node src/inventory.js",
     "start:booking": "node src/booking.js",
-    "validate": "node scripts/validate.cjs && node --test tests/gates.test.cjs performance/gates.test.cjs",
+    "validate": "node scripts/validate.cjs && node --test tests/gates.test.cjs performance/soporte/gates.test.cjs",
     "test": "npm run test:integration && npm run test:contract && npm run test:ui",
     "test:integration": "node scripts/run-suite.cjs integration",
     "test:contract": "node scripts/run-suite.cjs contract",

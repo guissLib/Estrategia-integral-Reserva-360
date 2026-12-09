@@ -1,16 +1,16 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
-const { aggregate, validate, reconcileWrites } = require("./aggregate.cjs");
-const profiles = require("./profiles.json");
+const { aggregate, validate, reconcileWrites, checkSummary, latencyLimits } = require("./soporte/aggregate.cjs");
 const directory = path.resolve(__dirname, "../qa-deliverables/05-performance");
 const argv = process.argv.slice(2);
 const write = argv[0] === "--write";
 if (write) argv.shift();
-if (argv.length !== 4) throw Error("Uso: node performance/report.cjs [--write] P1/result.json P2/result.json P3/result.json P4/result.json");
+if (![4, 5].includes(argv.length)) throw Error("Uso: node performance/report.cjs [--write] P1/result.json P2/result.json P3/result.json P4/result.json [P5/result.json]");
 const read = f => JSON.parse(fs.readFileSync(f, "utf8"));
 const records = argv.map(read);
-const frames = Object.keys(profiles);
+const frames = ["smoke", "load", "stress", "spike", "endurance"];
+const range = argv.length === 4 ? "P1–P4" : "P1–P5";
 const out = [];
 const line = (s = "") => out.push(s);
 const fmt = x => Number.isFinite(x) ? x.toFixed(2) : "n/d";
@@ -21,45 +21,32 @@ const measurable = p => !!p && [p.consulta, p.reserva].every(b => b.requests > 0
   b.durationSamples === b.requests && b.checks === b.requests && b.errorSamples === b.requests &&
   Number.isFinite(b.p95Ms) && Number.isFinite(b.errorRate));
 const ref = p => measurable(p) && [p.consulta, p.reserva].every(b => b.errorRate < .01 && b.checksFailed === 0)
-  && p.consulta.p95Ms < 800 && p.reserva.p95Ms < 1500;
-
-function verifySummary(r, f) {
-  const raw = read(path.join(path.dirname(f), "k6-summary.json")).metrics;
-  const { consulta, reserva } = r.metrics.total;
-  if (raw.http_reqs.count !== consulta.requests + reserva.requests ||
-      raw.checks.passes !== consulta.checks + reserva.checks - consulta.checksFailed - reserva.checksFailed ||
-      raw.checks.fails !== consulta.checksFailed + reserva.checksFailed ||
-      Math.abs(raw.http_req_failed.value - (consulta.errors + reserva.errors) / raw.http_reqs.count) > 1e-10)
-    throw Error(`${r.test}: los puntos no concuerdan con el resumen nativo`);
-  for (const [phase, ops] of Object.entries(r.metrics.phases)) for (const [op, b] of Object.entries(ops)) {
-    if (raw[`http_reqs{op:${op},phase:${phase}}`]?.count !== b.requests) throw Error(`${r.test}: muestra incorrecta en ${phase}/${op}`);
-  }
-  for (const [op, b] of Object.entries(r.metrics.total)) {
-    const trend = raw[`http_req_duration{op:${op}}`];
-    if (trend && (trend.count !== b.requests || Math.abs(trend["p(95)"] - b.p95Ms) > 1e-8))
-      throw Error(`${r.test}: inconsistencia en p95 de ${op}`);
-  }
-}
+  && p.consulta.p95Ms < latencyLimits.consulta && p.reserva.p95Ms < latencyLimits.reserva;
 
 async function verifyFiles() {
   for (const [i, r] of records.entries()) {
     if (r.profile !== frames[i] || !r.finishedAt || (i && records[i - 1].finishedAt > r.startedAt))
-      throw Error("Se requieren cuatro intentos completos y secuenciales en orden P1–P4");
+      throw Error(`Se requieren intentos completos y secuenciales en orden ${range}`);
+    const profile = r.workload; // Reproducir con las fases registradas por ese intento.
     if (r.result === "PASS" || r.metrics) {
-      const points = await aggregate(path.join(path.dirname(argv[i]), "points.ndjson.gz"), r.workload);
+      assert.equal(profile.id, `P${i + 1}`, `${r.test}: identificador de perfil incorrecto`);
+      const points = await aggregate(path.join(path.dirname(argv[i]), "points.ndjson.gz"), profile);
       assert.deepEqual(points, r.metrics, `${r.test}: métricas distintas de los puntos originales`);
       if (r.result === "PASS") {
-        assert.deepEqual([...validate(points, r.workload), ...reconcileWrites(points.total.reserva, r.postflight)], [], `${r.test}: evidencia inválida`);
+        assert.equal(r.k6Exit?.code, 0, `${r.test}: k6 no terminó correctamente`);
+        assert.deepEqual([...validate(points, profile), ...reconcileWrites(points.total.reserva, r.postflight)], [], `${r.test}: evidencia inválida`);
       }
-      if (r.result === "PASS" || fs.existsSync(path.join(path.dirname(argv[i]), "k6-summary.json"))) verifySummary(r, argv[i]);
+      const summary = path.join(path.dirname(argv[i]), "k6-summary.json");
+      if (r.result === "PASS" || fs.existsSync(summary))
+        assert.deepEqual(checkSummary(points, read(summary).metrics, profile, r.result === "PASS"), [], `${r.test}: resumen inválido`);
     }
   }
 }
 function render() {
-line("# Resultados locales · P1–P4 · §5.5 / R5");
+line(`# Resultados locales · ${range} · §5.5 / R5`);
 line();
 const done = records.filter(r => r.result === "PASS").length;
-line(`**${done}/4 PASS.** Ventana UTC: ${records[0].startedAt} → ${records[3].finishedAt}. Cada perfil usó su propio Gateway, Booking e Inventory local y terminó antes del siguiente. [Método, umbrales y reproducción](README.md).`);
+line(`**${done}/${records.length} PASS.** Ventana UTC: ${records[0].startedAt} → ${records.at(-1).finishedAt}. Cada perfil usó su propio Gateway, Booking e Inventory local y terminó antes del siguiente. [Método, umbrales y reproducción](README.md).`);
 line();
 const env = records[0].executor;
 if (env) line(`Ejecutor de P1: ${env.os}, Node ${env.node}, ${env.k6}, ${env.ramGiB} GiB RAM. CPU: ${env.cpu || "modelo no expuesto"}; ${env.logicalCpus || "número de CPU lógicas no expuesto por os.cpus()"}. La ficha individual de cada ejecución incluye su entorno y los hashes SHA‑256 de las fuentes, helper, carga y lockfile. No se asigna un SHA de Git inexistente.`);
@@ -67,7 +54,7 @@ if (records.every(r => r.sha256)) {
   const varied = Object.keys(records[0].sha256).filter(f => new Set(records.map(r => r.sha256[f])).size > 1);
   if (varied.length) {
     line();
-    line(`Comparabilidad: los hashes registrados al arrancar no fueron idénticos para ${varied.map(f => "`" + f + "`").join(", ")}. Los perfiles no representan cuatro copias idénticas del checkout; no atribuir pequeñas diferencias entre perfiles únicamente a los VU. Cada comparación por fases corresponde a una sola ejecución. Los resultados aprobados se verificaron de nuevo a partir de sus puntos originales.`);
+    line(`Comparabilidad: los hashes registrados al arrancar no fueron idénticos para ${varied.map(f => "`" + f + "`").join(", ")}. Los perfiles no representan ${records.length === 4 ? "cuatro" : "cinco"} copias idénticas del checkout; no atribuir pequeñas diferencias entre perfiles únicamente a los VU. Cada comparación por fases corresponde a una sola ejecución. Los resultados aprobados se verificaron de nuevo a partir de sus puntos originales.`);
   }
 }
 line();
@@ -116,6 +103,14 @@ if (p4.metrics && p4.workload.phases.every(f => measurable(p4.metrics.phases[f.n
 } else if (p4.metrics) {
   line("- **P4:** faltan muestras comparables en alguna fase; la recuperación no es concluyente.");
 }
+const p5 = records[4];
+if (p5) {
+  if (p5.result !== "PASS") failure(p5);
+  if (p5.metrics) {
+    const { inicio, final } = p5.metrics.phases;
+    line(`- **P5 Endurance:** p95 de reserva inicial/final: ${fmt(inicio.reserva.p95Ms)} / ${fmt(final.reserva.p95Ms)} ms. En el último tercio se registraron ${final.reserva.http[201] || 0} reservas HTTP 201. El resultado solo describe la ventana medida.`);
+  }
+}
 line("- **Límite del diagnóstico:** las duraciones agrupan los saltos internos; procesos y generador comparten una máquina. No se muestrearon CPU, colas ni trazas por servicio. Para investigar una regresión, repetir la fase afectada y correlacionar el intervalo con métricas de proceso/event loop de cada servicio y del generador antes de proponer un cambio de código. La semilla de 10 000 filas y las búsquedas lineales son parte del ensayo, no una medición de costo aislada.");
 line();
 line("## Estado y fuentes primarias");
@@ -132,7 +127,7 @@ line("Regenerar y verificar este informe desde la raíz:");
 line();
 line("```sh");
 line("node performance/report.cjs --write \\");
-for (const [i, f] of argv.entries()) line(`  '${path.relative(path.resolve(__dirname, ".."), path.resolve(f))}'${i === 3 ? "" : " \\"}`);
+for (const [i, f] of argv.entries()) line(`  '${path.relative(path.resolve(__dirname, ".."), path.resolve(f))}'${i === argv.length - 1 ? "" : " \\"}`);
 line("```");
 line();
 if (write) fs.writeFileSync(path.join(directory, "resultados.md"), out.join("\n")); else process.stdout.write(out.join("\n"));

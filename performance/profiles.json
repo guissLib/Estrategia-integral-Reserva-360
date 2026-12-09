@@ -1,6 +1,0 @@
-{
-  "smoke": {"id":"P1","start":1,"phases":[{"name":"base","seconds":60,"target":1}]},
-  "load":  {"id":"P2","start":1,"phases":[{"name":"rampa","seconds":60,"target":20,"ramp":true},{"name":"meseta","seconds":240,"target":20}]},
-  "stress":{"id":"P3","start":10,"phases":[{"name":"vu10","seconds":120,"target":10},{"name":"vu20","seconds":120,"target":20},{"name":"vu30","seconds":120,"target":30},{"name":"vu40","seconds":120,"target":40}]},
-  "spike": {"id":"P4","start":1,"phases":[{"name":"antes","seconds":60,"target":1},{"name":"pico","seconds":60,"target":40},{"name":"despues","seconds":60,"target":1}]}
-}

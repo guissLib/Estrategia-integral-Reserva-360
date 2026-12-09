@@ -4,14 +4,14 @@ const os = require("node:os");
 const { createHash } = require("node:crypto");
 const { execFileSync, spawn } = require("node:child_process");
 const { startStack } = require("../tests/support/services.cjs");
-const { aggregate, validate, reconcileWrites } = require("./aggregate.cjs");
-const profiles = require("./profiles.json");
+const { aggregate, validate, reconcileWrites, checkSummary } = require("./soporte/aggregate.cjs");
 const profileName = process.argv[2];
-if (process.argv.length !== 3 || !Object.hasOwn(profiles, profileName)) {
-  console.error("Uso: node performance/run.cjs smoke|load|stress|spike");
+if (process.argv.length !== 3 || !["smoke", "load", "endurance", "stress", "spike"].includes(profileName)) {
+  console.error("Uso: npm run perf -- smoke|load|endurance|stress|spike");
   process.exit(2);
 }
-const profile = profiles[profileName];
+const entry = path.join(__dirname, "casos", `${profileName}.js`);
+const config = path.join(__dirname, "soporte/k6-config.json");
 const root = path.dirname(__dirname);
 const stamp = new Date().toISOString();
 const dir = path.join(root, "reports/performance", profileName, stamp.replace(/:/g, "-"));
@@ -20,8 +20,8 @@ const filename = name => path.join(dir, name);
 const persist = (name, data) => fs.writeFileSync(filename(name), JSON.stringify(data, null, 2) + "\n");
 const signal = new AbortController();
 for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => signal.abort(Error(name)));
-const report = { test: profile.id, risk: "R5", requirement: "§5.5", profile: profileName,
-  startedAt: stamp, workload: profile, seedSize: 10_000, result: "BLOCKED", issues: [] };
+const report = { risk: "R5", requirement: "§5.5", profile: profileName,
+  startedAt: stamp, seedSize: 10_000, result: "BLOCKED", issues: [] };
 const local = /^http:\/\/127\.0\.0\.1:\d+$/;
 const k6 = fs.existsSync("/opt/homebrew/bin/k6") ? "/opt/homebrew/bin/k6" : "k6";
 
@@ -43,14 +43,17 @@ async function dataset(gateway) {
   const invalidBookings = bookings.filter(b => typeof b.id !== "string" || !b.id.trim() ||
     b.status !== "CONFIRMED" || !held.has(b.roomId) || b.customerName !== `QA ${b.roomId.slice(5)}` ||
     b.nights !== 2 || !Number.isFinite(Date.parse(b.createdAt))).length;
+  // Booking añade cada confirmación al final de su lista. Conservar solo los extremos.
+  const witness = b => ({ bookingId: b.id, roomId: b.roomId, createdAt: b.createdAt });
   return { rooms: rooms.length, available: rooms.length - held.size, held: held.size,
     bookings: bookings.length, uniqueBookingIds: new Set(bookings.map(b => b.id)).size,
-    uniqueBookedRooms: booked.size, invalidBookings };
+    uniqueBookedRooms: booked.size, invalidBookings,
+    confirmations: bookings.length ? { first: witness(bookings[0]), last: witness(bookings.at(-1)) } : null };
 }
 async function measure(gateway, seconds) {
-  const args = ["run", "--quiet", "--no-color", "--no-usage-report", "--config", path.join(__dirname, "k6-config.json"),
+  const args = ["run", "--quiet", "--no-color", "--no-usage-report", "--config", config,
     "--out", `json=${filename("points.ndjson.gz")}`, "--summary-export", filename("k6-summary.json"),
-    "-e", `PROFILE=${profileName}`, "-e", `LOCAL_GATEWAY=${gateway}`, path.join(__dirname, "journey.js")];
+    "-e", `LOCAL_GATEWAY=${gateway}`, entry];
   const fd = fs.openSync(filename("k6.log"), "w");
   const child = spawn(k6, args, { stdio: ["ignore", fd, fd], cwd: root,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, NO_PROXY: "*", GODEBUG: "netdns=go" } });
@@ -75,18 +78,25 @@ async function measure(gateway, seconds) {
   }
 }
 async function run() {
+  const { casos, planDe } = await import("./soporte/plan.mjs");
+  report.test = casos[profileName].id;
   let stack;
-  console.log(`${profile.id} ${profileName}: ${path.relative(root, dir)}`);
+  console.log(`${report.test} ${profileName}: ${path.relative(root, dir)}`);
   try {
+    // El archivo JS del caso es la única fuente de duración, VU y umbrales.
+    const inspected = execFileSync(k6, ["inspect", "--config", config, entry],
+      { encoding: "utf8", timeout: 10000, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+    const profile = report.workload = planDe(profileName, JSON.parse(inspected));
     const cpus = os.cpus();
     report.executor = { k6: execFileSync(k6, ["version"], { encoding: "utf8", timeout: 5000 }).trim(),
       node: process.version, os: `${os.type()} ${os.release()} ${os.arch()}`,
       cpu: cpus[0]?.model, logicalCpus: cpus.length, ramGiB: +(os.totalmem() / 2 ** 30).toFixed(2) };
     const files = ["src/inventory.js", "src/gateway.js", "src/booking.js", "tests/support/services.cjs",
-      "tests/support/serve.cjs", "performance/journey.js", "performance/profiles.json", "performance/aggregate.cjs",
-      "performance/inventory.cjs", "performance/run.cjs", "performance/k6-config.json", "package-lock.json"];
+      "tests/support/serve.cjs", `performance/casos/${profileName}.js`, "performance/casos/common.js",
+      "performance/soporte/plan.mjs", "performance/soporte/aggregate.cjs", "performance/soporte/inventory.cjs",
+      "performance/run.cjs", "performance/soporte/k6-config.json", "package-lock.json"];
     report.sha256 = Object.fromEntries(files.map(f => [f, createHash("sha256").update(fs.readFileSync(path.join(root, f))).digest("hex")]));
-    stack = await startStack({ inventoryEntry: path.join(__dirname, "inventory.cjs") });
+    stack = await startStack({ inventoryEntry: path.join(__dirname, "soporte/inventory.cjs") });
     if (![stack.inventory, stack.booking, stack.gateway].every(s => local.test(s.url))) throw Error("Se requiere loopback privado");
     report.preflight = await dataset(stack.gateway.url);
     if (report.preflight.available !== 10_000 || report.preflight.bookings !== 0) throw Error("Estado inicial no aislado");
@@ -103,7 +113,8 @@ async function run() {
     report.metrics = await aggregate(filename("points.ndjson.gz"), profile);
     report.issues.push(...validate(report.metrics, profile));
     report.issues.push(...reconcileWrites(report.metrics.total.reserva, report.postflight));
-    if (!fs.statSync(filename("k6-summary.json")).size) throw Error("Falta el resumen original de k6");
+    const raw = JSON.parse(fs.readFileSync(filename("k6-summary.json"), "utf8"));
+    report.issues.push(...checkSummary(report.metrics, raw.metrics, profile, report.k6Exit.code === 0));
     report.result = report.issues.length ? "FAIL" : "PASS";
   } catch (e) {
     report.issues.push(e.message);
@@ -113,7 +124,7 @@ async function run() {
     if (signal.signal.aborted) { report.issues.push(signal.signal.reason.message); report.result = "FAIL"; }
     report.finishedAt = new Date().toISOString();
     persist("result.json", report);
-    console.log(`${profile.id} ${report.result}`, ...report.issues);
+    console.log(`${report.test} ${report.result}`, ...report.issues);
     process.exitCode = report.result === "PASS" ? 0 : 1;
   }
 }

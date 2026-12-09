@@ -11,7 +11,7 @@ on:
         description: Diagnóstico manual (contract-incompatible espera un gate rojo)
         required: true
         type: choice
-        options: [stress, spike, contract-incompatible]
+        options: [endurance, stress, spike, contract-incompatible]
 
 permissions:
   contents: read
@@ -84,7 +84,7 @@ jobs:
 
       - name: Instalar Grafana k6
         id: k6
-        if: contains(fromJSON('["smoke","load","stress","spike"]'), matrix.suite)
+        if: contains(fromJSON('["smoke","load","endurance","stress","spike"]'), matrix.suite)
         uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1
         with:
           k6-version: ${{ env.K6_VERSION }}
@@ -104,7 +104,7 @@ jobs:
           case "$SUITE" in
             validate)                 cmd=(npm run validate) ;;
             integration|contract|ui)  cmd=(npm run "test:$SUITE") ;;
-            smoke|load|stress|spike)  cmd=(npm run perf -- "$SUITE") ;;
+            smoke|load|endurance|stress|spike) cmd=(npm run perf -- "$SUITE") ;;
             contract-incompatible)
               # Solo dispatch: verificar el pacto real antes de evaluar una copia incompatible.
               npm run test:contract 2>&1 | tee reports/ci/contrato-base.log
@@ -177,7 +177,7 @@ jobs:
           test -s reports/ci/jobs.tsv
           failed=0
           while IFS=$'\t' read -r job_id suite; do
-            [[ "$job_id" =~ ^[0-9]+$ && "$suite" =~ ^(validate|integration|contract|ui|smoke|load|stress|spike|contract-incompatible)$ ]]
+            [[ "$job_id" =~ ^[0-9]+$ && "$suite" =~ ^(validate|integration|contract|ui|smoke|load|endurance|stress|spike|contract-incompatible)$ ]]
             if ! gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" > "reports/ci/$suite.log"; then
               printf '%s: log nativo no disponible\n' "$suite" >> reports/ci/descarga.txt
               failed=1

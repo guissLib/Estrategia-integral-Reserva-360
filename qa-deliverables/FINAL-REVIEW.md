@@ -32,9 +32,9 @@ Revisión posterior al cierre de Spike (9 de diciembre de 2026, 02:22 UTC), seg�
 Desde la raíz, sobre los originales o su copia restaurada (Bash o Zsh):
 
 ```sh
-node --test tests/gates.test.cjs performance/gates.test.cjs
+node --test tests/gates.test.cjs performance/soporte/gates.test.cjs
 set -o pipefail
-node performance/report.cjs reports/performance/{smoke,load,stress,spike}/*/result.json | cmp - qa-deliverables/05-performance/resultados.md
+node performance/report.cjs reports/performance/smoke/2026-12-09T02-04-56.439Z/result.json reports/performance/load/2026-12-09T02-05-57.140Z/result.json reports/performance/stress/2026-12-09T02-10-59.829Z/result.json reports/performance/spike/2026-12-09T02-19-00.896Z/result.json | cmp - qa-deliverables/05-performance/resultados.md
 shasum -a 256 qa-deliverables/evidence/local-reports.tar.gz
 git rev-parse --is-inside-work-tree
 ```
